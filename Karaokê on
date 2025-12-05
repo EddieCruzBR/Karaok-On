@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Karaokê App</title>
+    <!-- Carrega Tailwind CSS para um design responsivo e moderno -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Estilos personalizados para o protótipo */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .pitch-bar-container { height: 300px; }
+        .pitch-line { transition: all 0.1s ease-out; }
+        .singing-text {
+            /* Estilo para simular a letra */
+            font-size: 1.8rem;
+            text-shadow: 0 0 5px rgba(0,0,0,0.5);
+            min-height: 80px;
+            color: white;
+            padding: 1rem;
+        }
+        .mic-status-on {
+            animation: pulse 1.5s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(34, 197, 94, 0); }
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen p-4 flex items-center justify-center">
+
+    <div class="w-full max-w-4xl bg-gray-800 rounded-xl shadow-2xl p-6 space-y-6">
+        <h1 class="text-4xl font-black text-center text-yellow-400">Karaokê App</h1>
+        <p class="text-center text-sm text-gray-400">
+            Protótipo com Player do YouTube, captura de Microfone e Pontuação de Tom em Tempo Real.
+            <br/>**Nota:** A remoção de voz e pontuação precisa de 0-100 para *qualquer* música exige IA e servidor externo.
+        </p>
+
+        <!-- Container do Player do YouTube -->
+        <!-- Você pode trocar o ID do vídeo abaixo por qualquer vídeo de Karaokê do YouTube que desejar -->
+        <div id="player" class="w-full aspect-video rounded-lg overflow-hidden shadow-xl bg-black">
+            <!-- O player será injetado aqui pelo Iframe Player API -->
+        </div>
+
+        <!-- Área de Letras (Simulada) -->
+        <div class="bg-gray-900 p-2 rounded-lg text-center shadow-inner">
+            <p id="lyrics-display" class="singing-text font-extrabold text-yellow-300">Carregando Letra...</p>
+        </div>
+
+        <!-- Seção de Pontuação e Microfone -->
+        <div class="space-y-4 pt-4 border-t border-gray-700">
+            <h2 class="text-2xl font-bold text-center text-gray-200">Seu Desempenho</h2>
+
+            <!-- Indicador de Status do Microfone -->
+            <div id="mic-status" class="flex items-center justify-center p-3 rounded-full bg-red-600 text-sm font-medium transition-all mx-auto w-fit">
+                Microfone Desligado
+            </div>
+
+            <!-- Visualizador de Tom (A barra representa a frequência detectada) -->
+            <div class="pitch-bar-container relative flex items-end justify-center bg-gray-700 rounded-lg p-2 overflow-hidden">
+                <!-- Linha central para referência do pitch (tom) -->
+                <div id="pitch-marker" class="absolute left-1/2 -translate-x-1/2 top-0 w-1 h-full bg-yellow-400 opacity-50"></div>
+                <!-- Barra que se move com o tom detectado -->
+                <div id="pitch-bar" class="pitch-line w-12 bg-green-500 rounded-t-full" style="height: 0%;"></div>
+            </div>
+
+            <p class="text-center text-sm text-gray-400">Frequência Detectada (Hz): <span id="frequency-value" class="font-mono text-xl text-yellow-300">0.00</span></p>
+
+            <!-- Pontuação Simulada (para dar a sensação do scoring) -->
+            <div class="text-center mt-4">
+                <p class="text-xl font-semibold">Pontuação Atual (Simulada): <span id="simulated-score" class="text-5xl text-green-500 font-extrabold block mt-2">--</span></p>
+                <p id="score-message" class="text-md text-gray-400 mt-1">Clique em Play no vídeo para começar a cantar!</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Script do YouTube Iframe Player API -->
+    <script src="https://www.youtube.com/iframe_api"></script>
+
+    <script>
+        // ID do Vídeo de Karaokê do YouTube. TROQUE AQUI para o vídeo que você quiser!
+        const YOUTUBE_VIDEO_ID = 'vX-Q2751f8Y'; // Exemplo: Musica Instrumental/Karaokê
+        
+        const lyricsDisplay = document.getElementById('lyrics-display');
+        const micStatus = document.getElementById('mic-status');
+        const pitchBar = document.getElementById('pitch-bar');
+        const frequencyValue = document.getElementById('frequency-value');
+        const simulatedScore = document.getElementById('simulated-score');
+        const scoreMessage = document.getElementById('score-message');
+
+        let player;
+        let audioContext;
+        let analyser;
+        let mediaStreamSource;
+        let isMicEnabled = false;
+        let animationFrameId;
+
+        // --- 1. INTEGRAÇÃO COM O YOUTUBE ---
+        // Esta função é chamada automaticamente pelo script do YouTube
+        function onYouTubeIframeAPIReady() {
+            player = new YT.Player('player', {
+                videoId: YOUTUBE_VIDEO_ID,
+                events: {
+                    'onReady': onPlayerReady,
+                    'onStateChange': onPlayerStateChange
+                },
+                playerVars: {
+                    'controls': 1,
+                    'modestbranding': 1,
+                    'rel': 0,
+                    'showinfo': 0,
+                    'autoplay': 0
+                }
+            });
+        }
+
+        function onPlayerReady(event) {
+            console.log("Player do YouTube pronto.");
+            lyricsDisplay.textContent = "Clique em Play para iniciar e libere o microfone!";
+        }
+
+        function onPlayerStateChange(event) {
+            if (event.data === YT.PlayerState.PLAYING) {
+                // Quando o vídeo começar a tocar, tente ligar o microfone
+                if (!isMicEnabled) {
+                    enableMicrophone();
+                }
+                // Simular sincronização de letras e pontuação
+                updateLyricsAndScore();
+            } else if (event.data === YT.PlayerState.PAUSED || event.data === YT.PlayerState.ENDED) {
+                // Parar a simulação ao pausar ou finalizar
+                cancelAnimationFrame(animationFrameId);
+                if (event.data === YT.PlayerState.ENDED) {
+                    scoreMessage.textContent = "Música Finalizada! Pontuação Final (Simulada)!";
+                } else {
+                    scoreMessage.textContent = "Música Pausada.";
+                }
+            }
+        }
+
+        // --- 2. CAPTURA DE MICROFONE E ANÁLISE DE TOM (Web Audio API) ---
+
+        async function enableMicrophone() {
+            try {
+                // Solicita acesso ao microfone do usuário
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                // Cria um analisador para processar as frequências
+                analyser = audioContext.createAnalyser();
+                mediaStreamSource = audioContext.createMediaStreamSource(stream);
+
+                mediaStreamSource.connect(analyser);
+
+                analyser.fftSize = 2048; // Tamanho da FFT (Fast Fourier Transform)
+                const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+                isMicEnabled = true;
+                micStatus.textContent = "Microfone LIGADO";
+                micStatus.classList.remove('bg-red-600');
+                micStatus.classList.add('bg-green-500', 'mic-status-on');
+
+                // Inicia a função de análise de tom
+                analysePitch(dataArray);
+
+            } catch (err) {
+                console.error("Erro ao acessar o microfone:", err);
+                micStatus.textContent = "Erro: Microfone Bloqueado. Verifique as permissões.";
+                micStatus.classList.remove('bg-green-500', 'mic-status-on');
+                micStatus.classList.add('bg-red-600');
+            }
+        }
+
+        function analysePitch(dataArray) {
+            // Loop de análise de áudio
+            if (!analyser) return;
+
+            // Preenche o array com os dados da frequência
+            analyser.getByteFrequencyData(dataArray);
+
+            const sampleRate = audioContext.sampleRate;
+            let maxIndex = -1;
+            let maxValue = 0;
+
+            // Encontrar o pico de frequência (a nota mais alta em volume)
+            for (let i = 0; i < dataArray.length; i++) {
+                if (dataArray[i] > maxValue) {
+                    maxValue = dataArray[i];
+                    maxIndex = i;
+                }
+            }
+
+            // Calcula a frequência em Hertz (Hz)
+            // frequency = index * (sampleRate / fftSize)
+            const frequency = maxIndex * (sampleRate / analyser.fftSize);
+
+            // Atualiza a visualização da frequência
+            frequencyValue.textContent = frequency.toFixed(2);
+
+            // --- CÁLCULO E VISUALIZAÇÃO DO TOM ---
+            const maxHeight = 300; // Altura do container em pixels (do CSS)
+            // Mapeia a frequência vocal (ex: 100 Hz a 800 Hz) para a altura da barra (0-100%)
+            const normalizedFreq = Math.min(1, Math.max(0, (frequency - 100) / 700)); 
+            const barHeight = normalizedFreq * maxHeight;
+
+            pitchBar.style.height = `${barHeight}px`;
+            // Posiciona a barra para crescer a partir da base
+            pitchBar.style.transform = `translateY(${maxHeight - barHeight}px)`; 
+
+            // --- PONTUAÇÃO SIMULADA (0 a 100) ---
+            let currentScore = 0;
+            let message = "Cante para receber a pontuação...";
+
+            if (frequency > 100 && maxValue > 100) {
+                // Se o som for audível e na faixa vocal (frequência > 100Hz e volume alto > 100)
+                // Score varia de 70 a 100 com base no volume (maxValue) e um pouco de tom
+                // Esta é uma SIMULAÇÃO, não é uma pontuação real de afinação.
+                const volumeScore = Math.floor((maxValue / 255) * 30);
+                const baseScore = 70;
+                currentScore = Math.min(100, baseScore + volumeScore);
+
+                if (currentScore >= 95) {
+                    message = "Incrível! Nota excelente!";
+                    pitchBar.classList.remove('bg-yellow-500', 'bg-red-500');
+                    pitchBar.classList.add('bg-green-500');
+                } else if (currentScore >= 80) {
+                    message = "Muito bom! Mantendo o ritmo!";
+                    pitchBar.classList.remove('bg-green-500', 'bg-red-500');
+                    pitchBar.classList.add('bg-yellow-500');
+                } else {
+                    message = "Sua voz está sendo detectada, continue praticando!";
+                    pitchBar.classList.remove('bg-green-500', 'bg-yellow-500');
+                    pitchBar.classList.add('bg-orange-500');
+                }
+            } else {
+                currentScore = 0;
+                message = "Não detectamos sua voz claramente. Tente cantar mais alto.";
+                pitchBar.classList.remove('bg-green-500', 'bg-yellow-500', 'bg-orange-500');
+                pitchBar.classList.add('bg-red-500');
+            }
+
+            simulatedScore.textContent = currentScore;
+            scoreMessage.textContent = message;
+
+            // Continua o loop de análise no próximo quadro de animação
+            animationFrameId = requestAnimationFrame(() => analysePitch(dataArray));
+        }
+
+        // --- 3. SIMULAÇÃO DE SINCRONIZAÇÃO DE LETRAS ---
+        // Na vida real, esta matriz teria centenas de linhas de tempo e palavras exatas.
+        const MOCK_LYRICS = [
+            { time: 5, text: "🎶 Que a música comece! Prepare a voz! 🎶" },
+            { time: 10, text: "O tempo está passando, sinta a melodia no ar!" },
+            { time: 15, text: "O microfone está ligado, mostre o seu talento!" },
+            { time: 20, text: "Vamos lá, cante com emoção e energia!" },
+            { time: 25, text: "Quase no fim, dê o seu melhor agora!" },
+            { time: 30, text: "Obrigado por cantar! Esperando o fim do vídeo..." },
+        ];
+
+        function updateLyricsAndScore() {
+            if (player && player.getPlayerState() === YT.PlayerState.PLAYING) {
+                const currentTime = player.getCurrentTime();
+
+                // Verifica se há uma nova letra para exibir com base no tempo atual
+                const nextLyricIndex = MOCK_LYRICS.findIndex(l => currentTime < l.time);
+
+                // Encontra a letra que deveria estar sendo exibida
+                const currentLyric = MOCK_LYRICS[nextLyricIndex - 1];
+
+                if (currentLyric) {
+                    lyricsDisplay.textContent = currentLyric.text;
+                } else if (MOCK_LYRICS.length > 0 && currentTime >= MOCK_LYRICS[MOCK_LYRICS.length - 1].time) {
+                    // Garante que a última mensagem seja exibida
+                    lyricsDisplay.textContent = MOCK_LYRICS[MOCK_LYRICS.length - 1].text;
+                } else if (MOCK_LYRICS.length === 0) {
+                    // Caso não tenha mais letras na simulação
+                    lyricsDisplay.textContent = "Continue cantando! Próxima música em breve.";
+                }
+
+                // Continua o loop de atualização de letras e score a cada 500ms
+                setTimeout(updateLyricsAndScore, 500);
+            }
+        }
+
+        // Tratamento para garantir que o Web Audio API seja suportado
+        window.onload = function() {
+            if (!window.AudioContext && !window.webkitAudioContext) {
+                micStatus.textContent = "API de Áudio não suportada neste navegador.";
+                micStatus.classList.remove('bg-red-600');
+                micStatus.classList.add('bg-gray-500');
+            }
+        };
+    </script>
+</body>
+</html>
